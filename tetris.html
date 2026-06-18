@@ -85,6 +85,14 @@
   #overlay button:hover { background: #c73652; }
   #level-display { font-size: 22px; font-weight: bold; }
   #lines-display { font-size: 22px; font-weight: bold; }
+  #lives-display { font-size: 22px; letter-spacing: 4px; }
+  #lives-display .heart-lost { opacity: 0.2; }
+  @keyframes flash-red {
+    0%   { box-shadow: 0 0 0px #e94560; }
+    50%  { box-shadow: 0 0 60px #e94560; }
+    100% { box-shadow: 0 0 20px #e9456088; }
+  }
+  .life-lost-flash { animation: flash-red 0.6s ease-out; }
 </style>
 </head>
 <body>
@@ -107,6 +115,10 @@
     <div class="panel-box">
       <h3>LINES</h3>
       <p id="lines-display">0</p>
+    </div>
+    <div class="panel-box">
+      <h3>LIVES</h3>
+      <p id="lives-display">♥♥♥</p>
     </div>
     <div id="controls">
       <h3>CONTROLS</h3>
@@ -145,7 +157,8 @@ const TETROMINOES = {
 const PIECE_NAMES = Object.keys(TETROMINOES);
 const COLORS_MAP = ['','#ff4d6d','#4cc9f0','#7b2d8b','#f72585','#f4a261','#70e000','#4cc9f0','#9d4edd'];
 
-let board, piece, nextPiece, score, level, lines, gameOver, paused, dropInterval, lastTime, animId;
+const MAX_LIVES = 3;
+let board, piece, nextPiece, score, level, lines, lives, gameOver, paused, dropInterval, lastTime, animId, lifeLostTimer;
 
 function createBoard() {
   return Array.from({length: ROWS}, () => Array(COLS).fill(0));
@@ -266,6 +279,39 @@ function updateUI() {
   document.getElementById('score-display').textContent = score;
   document.getElementById('level-display').textContent = level;
   document.getElementById('lines-display').textContent = lines;
+  const heartsEl = document.getElementById('lives-display');
+  heartsEl.innerHTML = Array.from({length: MAX_LIVES}, (_, i) =>
+    i < lives
+      ? '<span class="heart">♥</span>'
+      : '<span class="heart heart-lost">♥</span>'
+  ).join('');
+}
+
+function loseLife() {
+  lives--;
+  updateUI();
+  if (lives <= 0) {
+    gameOver = true;
+    showOverlay('GAME OVER', '목숨을 모두 잃었습니다!', 'RESTART', score);
+    return;
+  }
+  // flash + brief pause, then reset board
+  canvas.classList.add('life-lost-flash');
+  canvas.addEventListener('animationend', () => canvas.classList.remove('life-lost-flash'), { once: true });
+  paused = true;
+  const msg = document.createElement('div');
+  msg.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);color:#e94560;font-size:36px;font-weight:bold;z-index:20;pointer-events:none;text-shadow:0 0 20px #e94560;';
+  msg.textContent = `목숨 -1  남은 목숨: ${'♥'.repeat(lives)}`;
+  document.body.appendChild(msg);
+  lifeLostTimer = setTimeout(() => {
+    document.body.removeChild(msg);
+    board = createBoard();
+    piece = randomPiece();
+    nextPiece = randomPiece();
+    paused = false;
+    lastTime = performance.now();
+    animId = requestAnimationFrame(gameLoop);
+  }, 1500);
 }
 
 function showOverlay(title, msg, btnText, score_val=null) {
@@ -297,8 +343,7 @@ function gameLoop(ts) {
       piece = nextPiece;
       nextPiece = randomPiece();
       if (!isValid(board, piece, 0, 0)) {
-        gameOver = true;
-        showOverlay('GAME OVER', '수고하셨습니다!', 'RESTART', score);
+        loseLife();
         return;
       }
     }
@@ -310,10 +355,11 @@ function gameLoop(ts) {
 
 function startGame() {
   hideOverlay();
+  if (lifeLostTimer) { clearTimeout(lifeLostTimer); lifeLostTimer = null; }
   board = createBoard();
   piece = randomPiece();
   nextPiece = randomPiece();
-  score = 0; level = 1; lines = 0;
+  score = 0; level = 1; lines = 0; lives = MAX_LIVES;
   gameOver = false; paused = false;
   dropInterval = 1000;
   lastTime = 0;
