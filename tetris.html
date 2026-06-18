@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>테트리스</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: #1a1a2e;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    height: 100vh;
+    font-family: 'Courier New', monospace;
+    color: #fff;
+  }
+  #game-container {
+    display: flex;
+    gap: 24px;
+    align-items: flex-start;
+  }
+  canvas {
+    border: 2px solid #e94560;
+    box-shadow: 0 0 20px #e9456088;
+  }
+  #side-panel {
+    width: 140px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  .panel-box {
+    border: 1px solid #e94560;
+    padding: 12px;
+    background: #16213e;
+  }
+  .panel-box h3 {
+    color: #e94560;
+    font-size: 12px;
+    letter-spacing: 2px;
+    margin-bottom: 8px;
+  }
+  .panel-box p {
+    font-size: 22px;
+    font-weight: bold;
+  }
+  #next-canvas {
+    display: block;
+    margin: 0 auto;
+    border: none;
+    box-shadow: none;
+  }
+  #controls {
+    border: 1px solid #444;
+    padding: 12px;
+    background: #16213e;
+    font-size: 11px;
+    line-height: 1.8;
+    color: #aaa;
+  }
+  #controls h3 { color: #e94560; font-size: 12px; letter-spacing: 2px; margin-bottom: 6px; }
+  #overlay {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0,0,0,0.75);
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    z-index: 10;
+  }
+  #overlay h2 { color: #e94560; font-size: 32px; margin-bottom: 12px; }
+  #overlay p  { color: #ccc; font-size: 16px; margin-bottom: 8px; }
+  #overlay .score-display { color: #fff; font-size: 24px; margin: 12px 0; }
+  #overlay button {
+    margin-top: 16px;
+    padding: 12px 32px;
+    background: #e94560;
+    border: none;
+    color: #fff;
+    font-size: 16px;
+    cursor: pointer;
+    letter-spacing: 2px;
+  }
+  #overlay button:hover { background: #c73652; }
+  #level-display { font-size: 22px; font-weight: bold; }
+  #lines-display { font-size: 22px; font-weight: bold; }
+</style>
+</head>
+<body>
+
+<div id="game-container">
+  <canvas id="board" width="300" height="600"></canvas>
+  <div id="side-panel">
+    <div class="panel-box">
+      <h3>NEXT</h3>
+      <canvas id="next-canvas" width="100" height="100"></canvas>
+    </div>
+    <div class="panel-box">
+      <h3>SCORE</h3>
+      <p id="score-display">0</p>
+    </div>
+    <div class="panel-box">
+      <h3>LEVEL</h3>
+      <p id="level-display">1</p>
+    </div>
+    <div class="panel-box">
+      <h3>LINES</h3>
+      <p id="lines-display">0</p>
+    </div>
+    <div id="controls">
+      <h3>CONTROLS</h3>
+      ← → 이동<br>
+      ↑ 회전<br>
+      ↓ 빠르게<br>
+      Space 드롭<br>
+      P 일시정지
+    </div>
+  </div>
+</div>
+
+<div id="overlay">
+  <h2>테트리스</h2>
+  <p>방향키로 조작하세요</p>
+  <button onclick="startGame()">START</button>
+</div>
+
+<script>
+const COLS = 10, ROWS = 20, BLOCK = 30;
+const canvas = document.getElementById('board');
+const ctx = canvas.getContext('2d');
+const nextCanvas = document.getElementById('next-canvas');
+const nctx = nextCanvas.getContext('2d');
+
+const COLORS = ['', '#e94560','#0f3460','#533483','#e94560','#f5a623','#7ed321','#4a90d9','#bd10e0'];
+const TETROMINOES = {
+  I: { shape: [[1,1,1,1]], color: 7 },
+  O: { shape: [[2,2],[2,2]], color: 1 },
+  T: { shape: [[0,3,0],[3,3,3]], color: 3 },
+  S: { shape: [[0,4,4],[4,4,0]], color: 4 },
+  Z: { shape: [[5,5,0],[0,5,5]], color: 5 },
+  J: { shape: [[6,0,0],[6,6,6]], color: 6 },
+  L: { shape: [[0,0,8],[8,8,8]], color: 8 },
+};
+const PIECE_NAMES = Object.keys(TETROMINOES);
+const COLORS_MAP = ['','#ff4d6d','#4cc9f0','#7b2d8b','#f72585','#f4a261','#70e000','#4cc9f0','#9d4edd'];
+
+let board, piece, nextPiece, score, level, lines, gameOver, paused, dropInterval, lastTime, animId;
+
+function createBoard() {
+  return Array.from({length: ROWS}, () => Array(COLS).fill(0));
+}
+
+function randomPiece() {
+  const name = PIECE_NAMES[Math.floor(Math.random() * PIECE_NAMES.length)];
+  const t = TETROMINOES[name];
+  return {
+    shape: t.shape.map(r => [...r]),
+    color: t.color,
+    x: Math.floor((COLS - t.shape[0].length) / 2),
+    y: 0
+  };
+}
+
+function rotate(shape) {
+  return shape[0].map((_, i) => shape.map(r => r[i]).reverse());
+}
+
+function isValid(b, p, dx=0, dy=0, sh=null) {
+  const s = sh || p.shape;
+  for (let r = 0; r < s.length; r++)
+    for (let c = 0; c < s[r].length; c++)
+      if (s[r][c]) {
+        const nx = p.x + c + dx, ny = p.y + r + dy;
+        if (nx < 0 || nx >= COLS || ny >= ROWS) return false;
+        if (ny >= 0 && b[ny][nx]) return false;
+      }
+  return true;
+}
+
+function lock(b, p) {
+  p.shape.forEach((row, r) =>
+    row.forEach((v, c) => {
+      if (v && p.y + r >= 0) b[p.y + r][p.x + c] = p.color;
+    })
+  );
+}
+
+function clearLines(b) {
+  let cleared = 0;
+  for (let r = ROWS - 1; r >= 0; r--) {
+    if (b[r].every(v => v)) {
+      b.splice(r, 1);
+      b.unshift(Array(COLS).fill(0));
+      cleared++;
+      r++;
+    }
+  }
+  return cleared;
+}
+
+function getScore(cleared) { return [0, 100, 300, 500, 800][cleared] * level; }
+
+function drawBlock(context, x, y, color, size=BLOCK) {
+  const s = size;
+  context.fillStyle = color;
+  context.fillRect(x * s + 1, y * s + 1, s - 2, s - 2);
+  context.fillStyle = 'rgba(255,255,255,0.15)';
+  context.fillRect(x * s + 1, y * s + 1, s - 2, 4);
+  context.fillStyle = 'rgba(0,0,0,0.2)';
+  context.fillRect(x * s + 1, y * s + s - 5, s - 2, 4);
+}
+
+function drawGhost() {
+  let dy = 0;
+  while (isValid(board, piece, 0, dy + 1)) dy++;
+  if (dy === 0) return;
+  piece.shape.forEach((row, r) =>
+    row.forEach((v, c) => {
+      if (v) {
+        ctx.fillStyle = 'rgba(255,255,255,0.12)';
+        ctx.fillRect((piece.x + c) * BLOCK + 1, (piece.y + r + dy) * BLOCK + 1, BLOCK - 2, BLOCK - 2);
+      }
+    })
+  );
+}
+
+function draw() {
+  ctx.fillStyle = '#0d0d1a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // grid lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+  for (let r = 0; r < ROWS; r++) {
+    ctx.beginPath(); ctx.moveTo(0, r * BLOCK); ctx.lineTo(COLS * BLOCK, r * BLOCK); ctx.stroke();
+  }
+  for (let c = 0; c < COLS; c++) {
+    ctx.beginPath(); ctx.moveTo(c * BLOCK, 0); ctx.lineTo(c * BLOCK, ROWS * BLOCK); ctx.stroke();
+  }
+
+  board.forEach((row, r) => row.forEach((v, c) => { if (v) drawBlock(ctx, c, r, COLORS_MAP[v]); }));
+
+  drawGhost();
+
+  piece.shape.forEach((row, r) =>
+    row.forEach((v, c) => { if (v) drawBlock(ctx, piece.x + c, piece.y + r, COLORS_MAP[piece.color]); })
+  );
+
+  // next piece
+  nctx.fillStyle = '#16213e';
+  nctx.fillRect(0, 0, nextCanvas.width, nextCanvas.height);
+  const ns = 20;
+  const ox = Math.floor((5 - nextPiece.shape[0].length) / 2);
+  const oy = Math.floor((5 - nextPiece.shape.length) / 2);
+  nextPiece.shape.forEach((row, r) =>
+    row.forEach((v, c) => {
+      if (v) {
+        nctx.fillStyle = COLORS_MAP[nextPiece.color];
+        nctx.fillRect((ox + c) * ns + 1, (oy + r) * ns + 1, ns - 2, ns - 2);
+      }
+    })
+  );
+}
+
+function updateUI() {
+  document.getElementById('score-display').textContent = score;
+  document.getElementById('level-display').textContent = level;
+  document.getElementById('lines-display').textContent = lines;
+}
+
+function showOverlay(title, msg, btnText, score_val=null) {
+  const ov = document.getElementById('overlay');
+  ov.innerHTML = `
+    <h2>${title}</h2>
+    <p>${msg}</p>
+    ${score_val !== null ? `<div class="score-display">점수: ${score_val}</div>` : ''}
+    <button onclick="startGame()">${btnText}</button>
+  `;
+  ov.style.display = 'flex';
+}
+
+function hideOverlay() { document.getElementById('overlay').style.display = 'none'; }
+
+function gameLoop(ts) {
+  if (paused || gameOver) return;
+  if (ts - lastTime >= dropInterval) {
+    if (isValid(board, piece, 0, 1)) {
+      piece.y++;
+    } else {
+      lock(board, piece);
+      const cleared = clearLines(board);
+      score += getScore(cleared);
+      lines += cleared;
+      level = Math.floor(lines / 10) + 1;
+      dropInterval = Math.max(100, 1000 - (level - 1) * 90);
+      updateUI();
+      piece = nextPiece;
+      nextPiece = randomPiece();
+      if (!isValid(board, piece, 0, 0)) {
+        gameOver = true;
+        showOverlay('GAME OVER', '수고하셨습니다!', 'RESTART', score);
+        return;
+      }
+    }
+    lastTime = ts;
+  }
+  draw();
+  animId = requestAnimationFrame(gameLoop);
+}
+
+function startGame() {
+  hideOverlay();
+  board = createBoard();
+  piece = randomPiece();
+  nextPiece = randomPiece();
+  score = 0; level = 1; lines = 0;
+  gameOver = false; paused = false;
+  dropInterval = 1000;
+  lastTime = 0;
+  updateUI();
+  if (animId) cancelAnimationFrame(animId);
+  animId = requestAnimationFrame(gameLoop);
+}
+
+document.addEventListener('keydown', e => {
+  if (gameOver) return;
+  if (e.key === 'p' || e.key === 'P') {
+    paused = !paused;
+    if (!paused) { lastTime = performance.now(); animId = requestAnimationFrame(gameLoop); }
+    return;
+  }
+  if (paused) return;
+  switch(e.key) {
+    case 'ArrowLeft':
+      if (isValid(board, piece, -1, 0)) piece.x--; break;
+    case 'ArrowRight':
+      if (isValid(board, piece, 1, 0)) piece.x++; break;
+    case 'ArrowDown':
+      if (isValid(board, piece, 0, 1)) { piece.y++; score++; updateUI(); } break;
+    case 'ArrowUp': {
+      const rot = rotate(piece.shape);
+      if (isValid(board, piece, 0, 0, rot)) piece.shape = rot;
+      else if (isValid(board, piece, 1, 0, rot)) { piece.shape = rot; piece.x++; }
+      else if (isValid(board, piece, -1, 0, rot)) { piece.shape = rot; piece.x--; }
+      break;
+    }
+    case ' ': {
+      while (isValid(board, piece, 0, 1)) { piece.y++; score += 2; }
+      updateUI();
+      break;
+    }
+  }
+  e.preventDefault();
+  draw();
+});
+</script>
+</body>
+</html>
